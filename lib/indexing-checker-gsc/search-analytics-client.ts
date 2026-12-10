@@ -32,6 +32,31 @@ export type SearchAnalyticsQueryParams = {
   rowLimit?: number;
 };
 
+/**
+ * Live gegen die echte API verifiziert (Fehlertext): "Cannot group by search
+ * appearance dimension together with another dimension." - `searchAppearance`
+ * darf NICHT zusammen mit einer anderen Dimension (z. B. `page`) in
+ * `dimensions` stehen. Eine Page-Einschränkung ist deshalb nur noch über
+ * `dimensionFilterGroups` möglich, nicht mehr über `page` als zusätzliche
+ * Ausgabe-Dimension.
+ *
+ * Für "nur diese URLs" braucht es EIN Filter PRO Gruppe (laut Google-Doku:
+ * Filter innerhalb einer Gruppe werden UND-verknüpft, mehrere Gruppen
+ * dagegen ODER-verknüpft) - eine Gruppe mit vielen Filtern auf derselben
+ * Dimension würde nie zutreffen (eine Zeile kann nicht gleichzeitig zwei
+ * verschiedene `page`-Werte haben). Ob es eine harte Obergrenze für die
+ * Anzahl der Filtergruppen gibt, ist aus dieser Umgebung nicht gegen die
+ * Doku verifizierbar - MAX_PAGE_FILTER_GROUPS ist ein konservativer,
+ * selbst gesetzter Sicherheitswert.
+ */
+export const MAX_PAGE_FILTER_GROUPS = 200;
+
+export function buildPageOrFilterGroups(
+  urls: string[]
+): { filters: { dimension: string; operator: string; expression: string }[] }[] {
+  return urls.map((url) => ({ filters: [{ dimension: 'page', operator: 'equals', expression: url }] }));
+}
+
 export async function querySearchAnalytics(
   params: SearchAnalyticsQueryParams
 ): Promise<{ ok: true; rows: SearchAnalyticsRow[] } | { ok: false; error: string }> {

@@ -4,16 +4,19 @@ import { useEffect, useState } from 'react';
 import { AppNav } from '@/components/AppNav';
 import { downloadXlsx } from '@/lib/download-xlsx';
 
-type PerformanceRow = {
-  searchType: 'web' | 'discover';
-  searchAppearance: string | null;
+type SearchType = 'web' | 'discover';
+
+type TotalRow = { searchType: SearchType; clicks: number; impressions: number; ctr: number; position: number };
+type AppearanceRow = {
+  searchType: SearchType;
+  searchAppearance: string;
   clicks: number;
   impressions: number;
   ctr: number;
   position: number;
 };
 
-const SEARCH_TYPE_LABELS: Record<'web' | 'discover', string> = {
+const SEARCH_TYPE_LABELS: Record<SearchType, string> = {
   web: 'Search',
   discover: 'Discover',
 };
@@ -27,12 +30,15 @@ function daysAgoIso(days: number): string {
 }
 
 /**
- * Auswertung der Top-Performing-GSC-Daten je Label (Klicks nach
- * Search/Discover, aufgeschlüsselt nach den von Google tatsächlich
- * gelieferten searchAppearance-Werten, z. B. "AI Overviews" sofern Google es
- * für diese Property ausweist). Bewusst NUR auf expliziten Klick auf
- * "Aktuelle GSC Performance abfragen" - läuft nie automatisch im
- * Hintergrund/Poll-Zyklus, anders als der Indexierungs-Check.
+ * Auswertung der Top-Performing-GSC-Daten je Label. Zwei getrennte
+ * Abschnitte, weil die Search-Analytics-API "searchAppearance" NICHT
+ * zusammen mit einer anderen Dimension wie "page" gruppieren lässt (live
+ * verifizierter Fehler: "Cannot group by search appearance dimension
+ * together with another dimension.") - die Gesamtsummen (exakt nach Label
+ * gefiltert) und die Appearance-Aufschlüsselung (z. B. AI Overviews, sofern
+ * Google das für diese Property ausweist) kommen deshalb aus zwei separaten
+ * Abfragen. Bewusst NUR auf expliziten Klick auf "Aktuelle GSC Performance
+ * abfragen" - läuft nie automatisch im Hintergrund/Poll-Zyklus.
  *
  * Beschränkt sich auf URLs, die dieser Checker für das Label bereits
  * getrackt hat (Excel-Upload oder Label-Liste) - keine breitere,
@@ -45,7 +51,9 @@ export default function GscPerformancePage() {
   const [endDate, setEndDate] = useState(todayIso());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [rows, setRows] = useState<PerformanceRow[] | null>(null);
+  const [totals, setTotals] = useState<TotalRow[] | null>(null);
+  const [appearance, setAppearance] = useState<AppearanceRow[]>([]);
+  const [appearanceScoped, setAppearanceScoped] = useState(true);
   const [trackedUrlCount, setTrackedUrlCount] = useState<number | null>(null);
 
   useEffect(() => {
@@ -65,7 +73,8 @@ export default function GscPerformancePage() {
 
     setLoading(true);
     setError(null);
-    setRows(null);
+    setTotals(null);
+    setAppearance([]);
 
     try {
       const res = await fetch('/api/indexing-checker-gsc/performance', {
@@ -76,11 +85,13 @@ export default function GscPerformancePage() {
       const data = await res.json();
 
       if (!res.ok) {
-        setError(data.error ?? 'Abfrage fehlgeschlagen.');
+        setError(data.error ?? 'Fehler bei der Search-Analytics-Abfrage.');
         return;
       }
 
-      setRows(data.rows ?? []);
+      setTotals(data.totals ?? []);
+      setAppearance(data.appearance ?? []);
+      setAppearanceScoped(data.appearanceScoped ?? true);
       setTrackedUrlCount(data.trackedUrlCount ?? null);
     } catch {
       setError('Abfrage fehlgeschlagen. Bitte erneut versuchen.');
@@ -90,24 +101,39 @@ export default function GscPerformancePage() {
   }
 
   async function exportXlsx() {
-    if (!rows) return;
-    const headers = ['Zeitraum-Start', 'Zeitraum-Ende', 'Label', 'Typ', 'Appearance', 'Klicks', 'Impressionen', 'CTR', 'Position'];
-    const dataRows = rows.map((r) => [
+    if (!totals) return;
+    const headers = ['Zeitraum-Start', 'Zeitraum-Ende', 'Label', 'Abschnitt', 'Typ', 'Appearance', 'Klicks', 'Impressionen', 'CTR', 'Position'];
+    const totalRows = totals.map((r) => [
       startDate,
       endDate,
       label,
+      'Gesamt',
       SEARCH_TYPE_LABELS[r.searchType],
-      r.searchAppearance ?? '–',
+      '–',
+      r.clicks,
+      r.impressions,
+      Math.round(r.ctr * 10000) / 100,
+      Math.round(r.position * 100) / 100,
+    ]);
+    const appearanceRows = appearance.map((r) => [
+      startDate,
+      endDate,
+      label,
+      'Appearance',
+      SEARCH_TYPE_LABELS[r.searchType],
+      r.searchAppearance,
       r.clicks,
       r.impressions,
       Math.round(r.ctr * 10000) / 100,
       Math.round(r.position * 100) / 100,
     ]);
 
-    await downloadXlsx(`gsc-performance-${label.trim()}.xlsx`, [{ name: 'Performance', headers, rows: dataRows }]);
+    await downloadXlsx(`gsc-performance-${label.trim()}.xlsx`, [
+      { name: 'Performance', headers, rows: [...totalRows, ...appearanceRows] },
+    ]);
   }
 
-  const totalClicks = rows?.reduce((sum, r) => sum + r.clicks, 0) ?? 0;
+  const totalClicks = totals?.reduce((sum, r) => sum + r.clicks, 0) ?? 0;
 
   return (
     <main className="max-w-6xl mx-auto px-6 py-10">
@@ -115,9 +141,9 @@ export default function GscPerformancePage() {
       <h1 className="mb-1 text-2xl font-bold">GSC-Performance nach Label</h1>
       <p className="mb-8 text-slate-400">
         Klicks/Impressionen aus der Search-Console-Performance-API (Search Analytics), aufgeschlüsselt nach
-        Search/Discover und den von Google tatsächlich gemeldeten "searchAppearance"-Werten (z. B. AI Overviews,
-        sofern Google das für diese Property ausweist). Beschränkt auf bereits getrackte URLs dieses Labels
-        (Excel-Upload oder Label-Liste). Läuft nur auf Klick - keine automatische Hintergrund-Abfrage.
+        Search/Discover sowie separat nach den von Google tatsächlich gemeldeten "searchAppearance"-Werten (z. B. AI
+        Overviews, sofern Google das für diese Property ausweist). Beschränkt auf bereits getrackte URLs dieses
+        Labels (Excel-Upload oder Label-Liste). Läuft nur auf Klick - keine automatische Hintergrund-Abfrage.
       </p>
 
       <form onSubmit={handleQuery} className="mb-8 flex flex-wrap items-end gap-3 rounded border border-slate-800 bg-slate-900/50 p-4">
@@ -165,10 +191,12 @@ export default function GscPerformancePage() {
       </form>
 
       {error && (
-        <div className="mb-8 rounded border border-red-800 bg-red-950/50 px-4 py-3 text-sm text-red-300">{error}</div>
+        <div className="mb-8 rounded border border-red-800 bg-red-950/50 px-4 py-3 text-sm text-red-300">
+          Fehler bei der Search-Analytics-Abfrage: {error}
+        </div>
       )}
 
-      {rows && (
+      {totals && (
         <>
           <div className="mb-4 flex items-center justify-between">
             <p className="text-sm text-slate-400">
@@ -178,44 +206,86 @@ export default function GscPerformancePage() {
             <button
               type="button"
               onClick={exportXlsx}
-              disabled={rows.length === 0}
+              disabled={totals.length === 0}
               className="rounded border border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
             >
               Excel-Export
             </button>
           </div>
 
-          {rows.length === 0 ? (
-            <p className="text-sm text-slate-400">Keine Daten für diesen Zeitraum/dieses Label.</p>
+          {trackedUrlCount === 0 ? (
+            <p className="text-sm text-slate-400">Noch keine URL für dieses Label getrackt.</p>
           ) : (
-            <div className="overflow-x-auto rounded border border-slate-800">
-              <table className="w-full text-sm">
-                <thead className="bg-slate-900 text-slate-400">
-                  <tr>
-                    <th className="px-3 py-2 text-left font-medium">Typ</th>
-                    <th className="px-3 py-2 text-left font-medium">Appearance</th>
-                    <th className="px-3 py-2 text-right font-medium">Klicks</th>
-                    <th className="px-3 py-2 text-right font-medium">Impressionen</th>
-                    <th className="px-3 py-2 text-right font-medium">CTR</th>
-                    <th className="px-3 py-2 text-right font-medium">Ø Position</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {[...rows]
-                    .sort((a, b) => b.clicks - a.clicks)
-                    .map((r, i) => (
-                      <tr key={i} className="border-t border-slate-800">
-                        <td className="px-3 py-2">{SEARCH_TYPE_LABELS[r.searchType]}</td>
-                        <td className="px-3 py-2 text-slate-400">{r.searchAppearance ?? '–'}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{r.clicks}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{r.impressions}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{(r.ctr * 100).toFixed(2)}%</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{r.position.toFixed(1)}</td>
+            <>
+              <section className="mb-8">
+                <h2 className="mb-2 text-sm font-semibold text-slate-300">Gesamt nach Typ</h2>
+                <div className="overflow-x-auto rounded border border-slate-800">
+                  <table className="w-full text-sm">
+                    <thead className="bg-slate-900 text-slate-400">
+                      <tr>
+                        <th className="px-3 py-2 text-left font-medium">Typ</th>
+                        <th className="px-3 py-2 text-right font-medium">Klicks</th>
+                        <th className="px-3 py-2 text-right font-medium">Impressionen</th>
+                        <th className="px-3 py-2 text-right font-medium">CTR</th>
+                        <th className="px-3 py-2 text-right font-medium">Ø Position</th>
                       </tr>
-                    ))}
-                </tbody>
-              </table>
-            </div>
+                    </thead>
+                    <tbody>
+                      {totals.map((r) => (
+                        <tr key={r.searchType} className="border-t border-slate-800">
+                          <td className="px-3 py-2">{SEARCH_TYPE_LABELS[r.searchType]}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{r.clicks}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{r.impressions}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{(r.ctr * 100).toFixed(2)}%</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{r.position.toFixed(1)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section>
+                <h2 className="mb-2 text-sm font-semibold text-slate-300">Aufschlüsselung nach Appearance</h2>
+                <p className="mb-2 text-xs text-slate-500">
+                  {appearanceScoped
+                    ? 'Beschränkt auf die getrackten URLs dieses Labels.'
+                    : `Zu viele getrackte URLs für eine gezielte Filterung (> ${trackedUrlCount} URLs) - zeigt stattdessen die site-weiten Werte über alle Seiten, nicht nur dieses Label.`}
+                </p>
+                {appearance.length === 0 ? (
+                  <p className="text-sm text-slate-400">Keine Appearance-Daten für diesen Zeitraum.</p>
+                ) : (
+                  <div className="overflow-x-auto rounded border border-slate-800">
+                    <table className="w-full text-sm">
+                      <thead className="bg-slate-900 text-slate-400">
+                        <tr>
+                          <th className="px-3 py-2 text-left font-medium">Typ</th>
+                          <th className="px-3 py-2 text-left font-medium">Appearance</th>
+                          <th className="px-3 py-2 text-right font-medium">Klicks</th>
+                          <th className="px-3 py-2 text-right font-medium">Impressionen</th>
+                          <th className="px-3 py-2 text-right font-medium">CTR</th>
+                          <th className="px-3 py-2 text-right font-medium">Ø Position</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[...appearance]
+                          .sort((a, b) => b.clicks - a.clicks)
+                          .map((r, i) => (
+                            <tr key={i} className="border-t border-slate-800">
+                              <td className="px-3 py-2">{SEARCH_TYPE_LABELS[r.searchType]}</td>
+                              <td className="px-3 py-2 text-slate-400">{r.searchAppearance}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{r.clicks}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{r.impressions}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{(r.ctr * 100).toFixed(2)}%</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{r.position.toFixed(1)}</td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            </>
           )}
         </>
       )}
