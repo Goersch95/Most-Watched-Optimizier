@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { fetchCmsProduct } from '@/lib/cms-client';
 import { getAllChecks } from '@/lib/indexing-checker-gsc/db';
 import {
   buildPageOrFilterGroups,
@@ -23,6 +24,7 @@ type AppearanceRow = {
 type TopPageRow = {
   id: string | null;
   url: string;
+  title: string | null;
   webClicks: number;
   discoverClicks: number;
   totalClicks: number;
@@ -127,6 +129,7 @@ function buildTopPages(
       return {
         id: urlToId.get(url) ?? null,
         url,
+        title: null as string | null,
         webClicks: entry.webClicks,
         discoverClicks: entry.discoverClicks,
         totalClicks,
@@ -137,6 +140,27 @@ function buildTopPages(
     })
     .sort((a, b) => b.totalClicks - a.totalClicks)
     .slice(0, TOP_PAGES_LIMIT);
+}
+
+/**
+ * Reichert die (bereits auf Top 10 begrenzte) Rangliste um den CMS-Longtitel
+ * (`title_long` über die bestehende Scheduling-API, lib/cms-client.ts) an -
+ * dieselbe Quelle, die auch für Excel-Upload-Zeilen und Label-Listen-Zeilen
+ * (über fetchIngestMetadata) genutzt wird, unabhängig von deren Herkunft.
+ * Bewusst erst NACH der Top-10-Begrenzung aufgerufen, nie für alle getrackten
+ * URLs eines Labels - hält die Anzahl zusätzlicher CMS-Aufrufe pro Abfrage
+ * konstant klein (max. 10).
+ */
+async function enrichWithTitles(rows: TopPageRow[]): Promise<TopPageRow[]> {
+  const titles = await Promise.all(
+    rows.map(async (row) => {
+      if (!row.id) return null;
+      const cmsProduct = await fetchCmsProduct(row.id);
+      return typeof cmsProduct?.title_long === 'string' ? cmsProduct.title_long : null;
+    })
+  );
+
+  return rows.map((row, i) => ({ ...row, title: titles[i] }));
 }
 
 /**
@@ -222,11 +246,13 @@ export async function POST(req: NextRequest) {
   const appearance = searchTypes.flatMap((searchType, i) =>
     aggregateAppearance((appearanceResults[i] as { ok: true; rows: SearchAnalyticsRow[] }).rows, searchType)
   );
-  const topPages = buildTopPages(
-    (totalResults[0] as { ok: true; rows: SearchAnalyticsRow[] }).rows,
-    (totalResults[1] as { ok: true; rows: SearchAnalyticsRow[] }).rows,
-    urlSet,
-    urlToId
+  const topPages = await enrichWithTitles(
+    buildTopPages(
+      (totalResults[0] as { ok: true; rows: SearchAnalyticsRow[] }).rows,
+      (totalResults[1] as { ok: true; rows: SearchAnalyticsRow[] }).rows,
+      urlSet,
+      urlToId
+    )
   );
 
   return NextResponse.json({

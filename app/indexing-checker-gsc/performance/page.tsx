@@ -18,6 +18,7 @@ type AppearanceRow = {
 type TopPageRow = {
   id: string | null;
   url: string;
+  title: string | null;
   webClicks: number;
   discoverClicks: number;
   totalClicks: number;
@@ -115,9 +116,10 @@ export default function GscPerformancePage() {
 
   async function exportXlsx() {
     if (!totals) return;
-    const topHeaders = ['ID', 'URL', 'Search-Klicks', 'Discover-Klicks', 'Gesamt-Klicks', 'Impressionen', 'CTR', 'Position'];
+    const topHeaders = ['ID', 'Titel', 'URL', 'Search-Klicks', 'Discover-Klicks', 'Gesamt-Klicks', 'Impressionen', 'CTR', 'Position'];
     const topRows = topPages.map((r) => [
       r.id ?? '–',
+      r.title ?? '–',
       r.url,
       r.webClicks,
       r.discoverClicks,
@@ -277,8 +279,9 @@ export default function GscPerformancePage() {
                                 rel="noopener noreferrer"
                                 className="underline decoration-slate-600 hover:decoration-slate-300"
                               >
-                                {r.id ?? r.url}
+                                {r.title ?? r.id ?? r.url}
                               </a>
+                              {r.title && r.id && <div className="text-xs text-slate-500">{r.id}</div>}
                             </td>
                             <td className="px-3 py-2 text-right tabular-nums">{r.webClicks}</td>
                             <td className="px-3 py-2 text-right tabular-nums">{r.discoverClicks}</td>
