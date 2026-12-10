@@ -15,6 +15,16 @@ type AppearanceRow = {
   ctr: number;
   position: number;
 };
+type TopPageRow = {
+  id: string | null;
+  url: string;
+  webClicks: number;
+  discoverClicks: number;
+  totalClicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+};
 
 const SEARCH_TYPE_LABELS: Record<SearchType, string> = {
   web: 'Search',
@@ -54,6 +64,7 @@ export default function GscPerformancePage() {
   const [totals, setTotals] = useState<TotalRow[] | null>(null);
   const [appearance, setAppearance] = useState<AppearanceRow[]>([]);
   const [appearanceScoped, setAppearanceScoped] = useState(true);
+  const [topPages, setTopPages] = useState<TopPageRow[]>([]);
   const [trackedUrlCount, setTrackedUrlCount] = useState<number | null>(null);
 
   useEffect(() => {
@@ -75,6 +86,7 @@ export default function GscPerformancePage() {
     setError(null);
     setTotals(null);
     setAppearance([]);
+    setTopPages([]);
 
     try {
       const res = await fetch('/api/indexing-checker-gsc/performance', {
@@ -92,6 +104,7 @@ export default function GscPerformancePage() {
       setTotals(data.totals ?? []);
       setAppearance(data.appearance ?? []);
       setAppearanceScoped(data.appearanceScoped ?? true);
+      setTopPages(data.topPages ?? []);
       setTrackedUrlCount(data.trackedUrlCount ?? null);
     } catch {
       setError('Abfrage fehlgeschlagen. Bitte erneut versuchen.');
@@ -102,6 +115,18 @@ export default function GscPerformancePage() {
 
   async function exportXlsx() {
     if (!totals) return;
+    const topHeaders = ['ID', 'URL', 'Search-Klicks', 'Discover-Klicks', 'Gesamt-Klicks', 'Impressionen', 'CTR', 'Position'];
+    const topRows = topPages.map((r) => [
+      r.id ?? '–',
+      r.url,
+      r.webClicks,
+      r.discoverClicks,
+      r.totalClicks,
+      r.impressions,
+      Math.round((r.ctr ?? 0) * 10000) / 100,
+      Math.round((r.position ?? 0) * 100) / 100,
+    ]);
+
     const headers = ['Zeitraum-Start', 'Zeitraum-Ende', 'Label', 'Abschnitt', 'Typ', 'Appearance', 'Klicks', 'Impressionen', 'CTR', 'Position'];
     const totalRows = totals.map((r) => [
       startDate,
@@ -129,6 +154,7 @@ export default function GscPerformancePage() {
     ]);
 
     await downloadXlsx(`gsc-performance-${label.trim()}.xlsx`, [
+      { name: 'Top 10 Videos', headers: topHeaders, rows: topRows },
       { name: 'Performance', headers, rows: [...totalRows, ...appearanceRows] },
     ]);
   }
@@ -140,10 +166,11 @@ export default function GscPerformancePage() {
       <AppNav />
       <h1 className="mb-1 text-2xl font-bold">GSC-Performance nach Label</h1>
       <p className="mb-8 text-slate-400">
-        Klicks/Impressionen aus der Search-Console-Performance-API (Search Analytics), aufgeschlüsselt nach
-        Search/Discover sowie separat nach den von Google tatsächlich gemeldeten "searchAppearance"-Werten (z. B. AI
-        Overviews, sofern Google das für diese Property ausweist). Beschränkt auf bereits getrackte URLs dieses
-        Labels (Excel-Upload oder Label-Liste). Läuft nur auf Klick - keine automatische Hintergrund-Abfrage.
+        Top-10-Rangliste der einzelnen Videos eines Labels nach Gesamt-Klicks über alle Kanäle hinweg (Search +
+        Discover zusammengezählt), dazu Gesamtsummen nach Search/Discover sowie separat eine Aufschlüsselung nach
+        den von Google tatsächlich gemeldeten "searchAppearance"-Werten (z. B. AI Overviews, sofern Google das für
+        diese Property ausweist). Beschränkt auf bereits getrackte URLs dieses Labels (Excel-Upload oder
+        Label-Liste). Läuft nur auf Klick - keine automatische Hintergrund-Abfrage.
       </p>
 
       <form onSubmit={handleQuery} className="mb-8 flex flex-wrap items-end gap-3 rounded border border-slate-800 bg-slate-900/50 p-4">
@@ -217,6 +244,56 @@ export default function GscPerformancePage() {
             <p className="text-sm text-slate-400">Noch keine URL für dieses Label getrackt.</p>
           ) : (
             <>
+              <section className="mb-8">
+                <h2 className="mb-2 text-sm font-semibold text-slate-300">Top {Math.min(10, topPages.length)} Videos</h2>
+                <p className="mb-2 text-xs text-slate-500">
+                  Nach Gesamt-Klicks über alle Kanäle (Search + Discover zusammengezählt) gerankt, nicht pro Kanal getrennt.
+                </p>
+                {topPages.length === 0 ? (
+                  <p className="text-sm text-slate-400">Keine Klick-Daten für diesen Zeitraum.</p>
+                ) : (
+                  <div className="overflow-x-auto rounded border border-slate-800">
+                    <table className="w-full text-sm">
+                      <thead className="bg-slate-900 text-slate-400">
+                        <tr>
+                          <th className="px-3 py-2 text-left font-medium">#</th>
+                          <th className="px-3 py-2 text-left font-medium">Video</th>
+                          <th className="px-3 py-2 text-right font-medium">Search</th>
+                          <th className="px-3 py-2 text-right font-medium">Discover</th>
+                          <th className="px-3 py-2 text-right font-medium">Gesamt-Klicks</th>
+                          <th className="px-3 py-2 text-right font-medium">Impressionen</th>
+                          <th className="px-3 py-2 text-right font-medium">CTR</th>
+                          <th className="px-3 py-2 text-right font-medium">Ø Position</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {topPages.map((r, i) => (
+                          <tr key={r.url} className="border-t border-slate-800">
+                            <td className="px-3 py-2 text-slate-500">{i + 1}</td>
+                            <td className="px-3 py-2">
+                              <a
+                                href={r.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="underline decoration-slate-600 hover:decoration-slate-300"
+                              >
+                                {r.id ?? r.url}
+                              </a>
+                            </td>
+                            <td className="px-3 py-2 text-right tabular-nums">{r.webClicks}</td>
+                            <td className="px-3 py-2 text-right tabular-nums">{r.discoverClicks}</td>
+                            <td className="px-3 py-2 text-right tabular-nums font-medium">{r.totalClicks}</td>
+                            <td className="px-3 py-2 text-right tabular-nums">{r.impressions}</td>
+                            <td className="px-3 py-2 text-right tabular-nums">{((r.ctr ?? 0) * 100).toFixed(2)}%</td>
+                            <td className="px-3 py-2 text-right tabular-nums">{(r.position ?? 0).toFixed(1)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+
               <section className="mb-8">
                 <h2 className="mb-2 text-sm font-semibold text-slate-300">Gesamt nach Typ</h2>
                 <div className="overflow-x-auto rounded border border-slate-800">

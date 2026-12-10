@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAllKnownUrlsForLabel } from '@/lib/indexing-checker-gsc/db';
+import { getAllChecks } from '@/lib/indexing-checker-gsc/db';
 import {
   buildPageOrFilterGroups,
   MAX_PAGE_FILTER_GROUPS,
@@ -20,6 +20,18 @@ type AppearanceRow = {
   ctr: number;
   position: number;
 };
+type TopPageRow = {
+  id: string | null;
+  url: string;
+  webClicks: number;
+  discoverClicks: number;
+  totalClicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+};
+
+const TOP_PAGES_LIMIT = 10;
 
 /**
  * Google liefert für manche Zeilen keine vollständigen numerischen Felder
@@ -77,6 +89,57 @@ function aggregateAppearance(rows: SearchAnalyticsRow[], searchType: SearchType)
 }
 
 /**
+ * Rangliste der einzelnen Videos/URLs eines Labels nach Gesamt-Klicks über
+ * ALLE Kanäle (Search + Discover) zusammengezählt - nicht pro Kanal getrennt,
+ * da "Top Performer" sich auf das einzelne Video bezieht, nicht auf eine
+ * Kanal/Video-Kombination. `keys[0]` = page, da hier (wie bei
+ * aggregateTotalForLabel) nur die Dimension `page` abgefragt wird.
+ */
+function buildTopPages(
+  webRows: SearchAnalyticsRow[],
+  discoverRows: SearchAnalyticsRow[],
+  urlSet: Set<string>,
+  urlToId: Map<string, string>
+): TopPageRow[] {
+  const byUrl = new Map<string, { webClicks: number; discoverClicks: number; impressions: number; positionWeighted: number }>();
+
+  function add(rows: SearchAnalyticsRow[], key: 'webClicks' | 'discoverClicks') {
+    for (const row of rows) {
+      const url = row.keys[0];
+      if (!urlSet.has(url)) continue;
+
+      const entry = byUrl.get(url) ?? { webClicks: 0, discoverClicks: 0, impressions: 0, positionWeighted: 0 };
+      const clicks = safeNumber(row.clicks);
+      const impressions = safeNumber(row.impressions);
+      entry[key] += clicks;
+      entry.impressions += impressions;
+      entry.positionWeighted += safeNumber(row.position) * impressions;
+      byUrl.set(url, entry);
+    }
+  }
+
+  add(webRows, 'webClicks');
+  add(discoverRows, 'discoverClicks');
+
+  return Array.from(byUrl.entries())
+    .map(([url, entry]) => {
+      const totalClicks = entry.webClicks + entry.discoverClicks;
+      return {
+        id: urlToId.get(url) ?? null,
+        url,
+        webClicks: entry.webClicks,
+        discoverClicks: entry.discoverClicks,
+        totalClicks,
+        impressions: entry.impressions,
+        ctr: entry.impressions > 0 ? totalClicks / entry.impressions : 0,
+        position: entry.impressions > 0 ? entry.positionWeighted / entry.impressions : 0,
+      };
+    })
+    .sort((a, b) => b.totalClicks - a.totalClicks)
+    .slice(0, TOP_PAGES_LIMIT);
+}
+
+/**
  * Nur auf expliziten Nutzer-Klick aufgerufen (Button "Aktuelle GSC
  * Performance abfragen" in der neuen Auswertungsansicht) - KEIN Teil des
  * 20-Minuten-Poll-Zyklus, läuft also nie automatisch im Hintergrund.
@@ -97,8 +160,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'label, startDate und endDate sind erforderlich (YYYY-MM-DD).' }, { status: 400 });
   }
 
-  const urls = getAllKnownUrlsForLabel(label);
-  if (urls.length === 0) {
+  const labelRows = getAllChecks().filter((r) => r.label === label);
+  if (labelRows.length === 0) {
     return NextResponse.json({
       ok: true,
       label,
@@ -108,8 +171,11 @@ export async function POST(req: NextRequest) {
       totals: [] as TotalRow[],
       appearance: [] as AppearanceRow[],
       appearanceScoped: true,
+      topPages: [] as TopPageRow[],
     });
   }
+  const urls = labelRows.map((r) => r.url);
+  const urlToId = new Map(labelRows.map((r) => [r.url, r.id]));
   const urlSet = new Set(urls);
   const scopedByFilter = urls.length <= MAX_PAGE_FILTER_GROUPS;
   const pageFilterGroups = scopedByFilter ? buildPageOrFilterGroups(urls) : undefined;
@@ -156,6 +222,12 @@ export async function POST(req: NextRequest) {
   const appearance = searchTypes.flatMap((searchType, i) =>
     aggregateAppearance((appearanceResults[i] as { ok: true; rows: SearchAnalyticsRow[] }).rows, searchType)
   );
+  const topPages = buildTopPages(
+    (totalResults[0] as { ok: true; rows: SearchAnalyticsRow[] }).rows,
+    (totalResults[1] as { ok: true; rows: SearchAnalyticsRow[] }).rows,
+    urlSet,
+    urlToId
+  );
 
   return NextResponse.json({
     ok: true,
@@ -166,5 +238,6 @@ export async function POST(req: NextRequest) {
     totals,
     appearance,
     appearanceScoped: scopedByFilter,
+    topPages,
   });
 }
