@@ -74,6 +74,7 @@ export default function GscPerformancePage() {
   const [totalAssetsInLabel, setTotalAssetsInLabel] = useState<number | null>(null);
   const [assetsSkippedDueToCap, setAssetsSkippedDueToCap] = useState(0);
   const [assetsSkippedOnLookup, setAssetsSkippedOnLookup] = useState(0);
+  const [assetsFromCache, setAssetsFromCache] = useState(0);
 
   useEffect(() => {
     fetch('/api/indexing-checker-gsc/results', { cache: 'no-store' })
@@ -117,6 +118,7 @@ export default function GscPerformancePage() {
       setTotalAssetsInLabel(data.totalAssetsInLabel ?? null);
       setAssetsSkippedDueToCap(data.assetsSkippedDueToCap ?? 0);
       setAssetsSkippedOnLookup(data.assetsSkippedOnLookup ?? 0);
+      setAssetsFromCache(data.assetsFromCache ?? 0);
     } catch {
       setError('Abfrage fehlgeschlagen. Bitte erneut versuchen.');
     } finally {
@@ -242,8 +244,9 @@ export default function GscPerformancePage() {
             <div className="text-sm text-slate-400">
               <p>
                 {totalAssetsInLabel != null ? `${totalAssetsInLabel} Asset(s) im Label "${label}"` : ''}
-                {trackedUrlCount != null ? `, ${trackedUrlCount} davon bei Google aufgelöst` : ''} · {totalClicks}{' '}
-                Klicks gesamt im Zeitraum
+                {trackedUrlCount != null ? `, ${trackedUrlCount} davon bei Google aufgelöst` : ''}
+                {assetsFromCache > 0 ? ` (${assetsFromCache} davon aus dem Cache, keine neue Anfrage)` : ''} ·{' '}
+                {totalClicks} Klicks gesamt im Zeitraum
               </p>
               {(assetsSkippedDueToCap > 0 || assetsSkippedOnLookup > 0) && (
                 <p className="text-xs text-slate-500">

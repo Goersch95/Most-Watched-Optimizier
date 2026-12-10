@@ -1,5 +1,6 @@
 import { fetchVideosByLabel, isDirectusConfigured } from './directus-client';
 import { lookupIndexedUrl } from './pipeline';
+import { getCachedUrl, setCachedUrl } from './resolved-url-cache-db';
 
 const BATCH_SIZE = 10;
 
@@ -36,6 +37,7 @@ export async function resolveIndexedUrlsForLabel(label: string): Promise<{
   totalAssetsInLabel: number;
   assetsSkippedDueToCap: number;
   assetsSkippedOnLookup: number;
+  assetsFromCache: number;
 }> {
   if (!isDirectusConfigured()) {
     return {
@@ -45,12 +47,21 @@ export async function resolveIndexedUrlsForLabel(label: string): Promise<{
       totalAssetsInLabel: 0,
       assetsSkippedDueToCap: 0,
       assetsSkippedOnLookup: 0,
+      assetsFromCache: 0,
     };
   }
 
   const videosResult = await fetchVideosByLabel(label);
   if (!videosResult.ok) {
-    return { ok: false, error: videosResult.error, resolved: [], totalAssetsInLabel: 0, assetsSkippedDueToCap: 0, assetsSkippedOnLookup: 0 };
+    return {
+      ok: false,
+      error: videosResult.error,
+      resolved: [],
+      totalAssetsInLabel: 0,
+      assetsSkippedDueToCap: 0,
+      assetsSkippedOnLookup: 0,
+      assetsFromCache: 0,
+    };
   }
 
   const totalAssetsInLabel = videosResult.videos.length;
@@ -59,9 +70,24 @@ export async function resolveIndexedUrlsForLabel(label: string): Promise<{
 
   const resolved: ResolvedLabelVideo[] = [];
   let assetsSkippedOnLookup = 0;
+  let assetsFromCache = 0;
 
-  for (let i = 0; i < capped.length; i += BATCH_SIZE) {
-    const batch = capped.slice(i, i + BATCH_SIZE);
+  // Bereits einmal erfolgreich aufgelöste Assets werden NICHT erneut gegen
+  // Search Console abgefragt - gleiches Prinzip wie der "found"-Status im
+  // eigentlichen Indexierungs-Checker (siehe resolved-url-cache-db.ts). Nur
+  // Assets ohne Cache-Treffer verbrauchen noch echte GSC-Quota.
+  const toLookup = capped.filter((video) => {
+    const cachedUrl = getCachedUrl(video.id);
+    if (cachedUrl) {
+      resolved.push({ id: video.id, url: cachedUrl });
+      assetsFromCache += 1;
+      return false;
+    }
+    return true;
+  });
+
+  for (let i = 0; i < toLookup.length; i += BATCH_SIZE) {
+    const batch = toLookup.slice(i, i + BATCH_SIZE);
     const results = await Promise.all(batch.map((v) => lookupIndexedUrl(v.id)));
 
     for (let j = 0; j < results.length; j++) {
@@ -77,9 +103,11 @@ export async function resolveIndexedUrlsForLabel(label: string): Promise<{
       // (verlässlicher als unser eigener Canonical-Scrape) - requestedUrl als
       // Fallback, falls Google die URL noch nicht kennt (dann liefert die
       // Search-Analytics-Abfrage dafür ohnehin keine Klicks).
-      resolved.push({ id: video.id, url: result.googleCanonical ?? result.requestedUrl });
+      const url = result.googleCanonical ?? result.requestedUrl;
+      resolved.push({ id: video.id, url });
+      setCachedUrl(video.id, url);
     }
   }
 
-  return { ok: true, resolved, totalAssetsInLabel, assetsSkippedDueToCap, assetsSkippedOnLookup };
+  return { ok: true, resolved, totalAssetsInLabel, assetsSkippedDueToCap, assetsSkippedOnLookup, assetsFromCache };
 }
