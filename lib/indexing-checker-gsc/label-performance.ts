@@ -1,4 +1,4 @@
-import { fetchVideosByLabel, isDirectusConfigured } from './directus-client';
+import { fetchVideosByLabel, isDirectusConfigured, type DirectusVideo } from './directus-client';
 import { lookupIndexedUrl } from './pipeline';
 import { getCachedUrl, setCachedUrl } from './resolved-url-cache-db';
 
@@ -70,15 +70,26 @@ export async function resolveIndexedUrlsForLabel(label: string): Promise<{
 
   const totalAssetsInLabel = videosResult.videos.length;
 
-  // Fehlende/ungültige published_date-Werte ans Ende sortieren (-Infinity),
-  // statt sie fälschlich als "neuestes" Video zu behandeln.
-  const sortedByPublishedDate = [...videosResult.videos].sort((a, b) => {
-    const aTime = a.published_date ? new Date(a.published_date).getTime() : Number.NEGATIVE_INFINITY;
-    const bTime = b.published_date ? new Date(b.published_date).getTime() : Number.NEGATIVE_INFINITY;
-    return (Number.isFinite(bTime) ? bTime : Number.NEGATIVE_INFINITY) - (Number.isFinite(aTime) ? aTime : Number.NEGATIVE_INFINITY);
-  });
+  // Live beobachtet: ein reiner Sort nach published_date allein wählte
+  // wiederholt exakt dieselben (falschen) 20 Assets - naheliegende Erklärung:
+  // published_date ist für diese Einträge größtenteils leer/identisch,
+  // wodurch ein stabiler Sort bei Gleichstand nichts verändert. Da die Query
+  // auch current_sunrise abfragt (vermutlich das tatsächliche On-Air-Datum),
+  // wird hier bewusst der JEWEILS SPÄTERE der beiden Zeitstempel verwendet -
+  // robuster gegen die Möglichkeit, dass eines der beiden Felder für manche
+  // Einträge nicht zuverlässig befüllt ist.
+  function parseOrNegInf(value: string | null): number {
+    if (!value) return Number.NEGATIVE_INFINITY;
+    const t = new Date(value).getTime();
+    return Number.isFinite(t) ? t : Number.NEGATIVE_INFINITY;
+  }
+  function effectiveRecency(video: DirectusVideo): number {
+    return Math.max(parseOrNegInf(video.published_date), parseOrNegInf(video.current_sunrise));
+  }
 
-  const capped = sortedByPublishedDate.slice(0, MAX_ASSETS_PER_QUERY);
+  const sortedByRecency = [...videosResult.videos].sort((a, b) => effectiveRecency(b) - effectiveRecency(a));
+
+  const capped = sortedByRecency.slice(0, MAX_ASSETS_PER_QUERY);
   const assetsSkippedDueToCap = totalAssetsInLabel - capped.length;
 
   const resolved: ResolvedLabelVideo[] = [];
