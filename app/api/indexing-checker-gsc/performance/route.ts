@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { fetchCmsProduct } from '@/lib/cms-client';
-import { getAllChecks } from '@/lib/indexing-checker-gsc/db';
+import { resolveIndexedUrlsForLabel } from '@/lib/indexing-checker-gsc/label-performance';
 import {
   buildPageOrFilterGroups,
   MAX_PAGE_FILTER_GROUPS,
@@ -184,22 +184,35 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'label, startDate und endDate sind erforderlich (YYYY-MM-DD).' }, { status: 400 });
   }
 
-  const labelRows = getAllChecks().filter((r) => r.label === label);
-  if (labelRows.length === 0) {
+  // Löst live über Directus auf, welche Assets zu diesem Label gehören, und
+  // für jedes davon, welche URL Google tatsächlich indexiert/kanonisch führt
+  // (dieselbe Logik wie das "URL-Nachschlagen"-Werkzeug) - unabhängig davon,
+  // ob das Video jemals im Indexierungs-Checker (Excel-Upload/Label-Liste)
+  // getrackt wurde.
+  const resolution = await resolveIndexedUrlsForLabel(label);
+  if (!resolution.ok) {
+    return NextResponse.json({ error: resolution.error }, { status: 502 });
+  }
+
+  if (resolution.resolved.length === 0) {
     return NextResponse.json({
       ok: true,
       label,
       startDate,
       endDate,
       trackedUrlCount: 0,
+      totalAssetsInLabel: resolution.totalAssetsInLabel,
+      assetsSkippedDueToCap: resolution.assetsSkippedDueToCap,
+      assetsSkippedOnLookup: resolution.assetsSkippedOnLookup,
       totals: [] as TotalRow[],
       appearance: [] as AppearanceRow[],
       appearanceScoped: true,
       topPages: [] as TopPageRow[],
     });
   }
-  const urls = labelRows.map((r) => r.url);
-  const urlToId = new Map(labelRows.map((r) => [r.url, r.id]));
+
+  const urls = resolution.resolved.map((r) => r.url);
+  const urlToId = new Map(resolution.resolved.map((r) => [r.url, r.id]));
   const urlSet = new Set(urls);
   const scopedByFilter = urls.length <= MAX_PAGE_FILTER_GROUPS;
   const pageFilterGroups = scopedByFilter ? buildPageOrFilterGroups(urls) : undefined;
@@ -261,6 +274,9 @@ export async function POST(req: NextRequest) {
     startDate,
     endDate,
     trackedUrlCount: urls.length,
+    totalAssetsInLabel: resolution.totalAssetsInLabel,
+    assetsSkippedDueToCap: resolution.assetsSkippedDueToCap,
+    assetsSkippedOnLookup: resolution.assetsSkippedOnLookup,
     totals,
     appearance,
     appearanceScoped: scopedByFilter,

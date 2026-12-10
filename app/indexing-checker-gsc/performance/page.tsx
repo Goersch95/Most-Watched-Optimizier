@@ -51,9 +51,13 @@ function daysAgoIso(days: number): string {
  * Abfragen. Bewusst NUR auf expliziten Klick auf "Aktuelle GSC Performance
  * abfragen" - läuft nie automatisch im Hintergrund/Poll-Zyklus.
  *
- * Beschränkt sich auf URLs, die dieser Checker für das Label bereits
- * getrackt hat (Excel-Upload oder Label-Liste) - keine breitere,
- * site-weite Auswertung unabhängig von der Tracking-Historie.
+ * Löst live auf (kein Rückgriff auf bereits getrackte Zeilen): zuerst über
+ * die Directus-API, welche Assets zu diesem Label gehören, dann für jedes
+ * Asset über dieselbe Logik wie das "URL-Nachschlagen"-Werkzeug, welche URL
+ * Google tatsächlich indexiert/kanonisch führt. Funktioniert damit für jedes
+ * Label, unabhängig davon, ob es im Indexierungs-Checker jemals getrackt
+ * wurde - aus Quota-Gründen auf die neuesten 100 Assets pro Label begrenzt
+ * (siehe MAX_ASSETS_PER_QUERY in lib/indexing-checker-gsc/label-performance.ts).
  */
 export default function GscPerformancePage() {
   const [labels, setLabels] = useState<string[]>([]);
@@ -67,6 +71,9 @@ export default function GscPerformancePage() {
   const [appearanceScoped, setAppearanceScoped] = useState(true);
   const [topPages, setTopPages] = useState<TopPageRow[]>([]);
   const [trackedUrlCount, setTrackedUrlCount] = useState<number | null>(null);
+  const [totalAssetsInLabel, setTotalAssetsInLabel] = useState<number | null>(null);
+  const [assetsSkippedDueToCap, setAssetsSkippedDueToCap] = useState(0);
+  const [assetsSkippedOnLookup, setAssetsSkippedOnLookup] = useState(0);
 
   useEffect(() => {
     fetch('/api/indexing-checker-gsc/results', { cache: 'no-store' })
@@ -107,6 +114,9 @@ export default function GscPerformancePage() {
       setAppearanceScoped(data.appearanceScoped ?? true);
       setTopPages(data.topPages ?? []);
       setTrackedUrlCount(data.trackedUrlCount ?? null);
+      setTotalAssetsInLabel(data.totalAssetsInLabel ?? null);
+      setAssetsSkippedDueToCap(data.assetsSkippedDueToCap ?? 0);
+      setAssetsSkippedOnLookup(data.assetsSkippedOnLookup ?? 0);
     } catch {
       setError('Abfrage fehlgeschlagen. Bitte erneut versuchen.');
     } finally {
@@ -171,8 +181,9 @@ export default function GscPerformancePage() {
         Top-10-Rangliste der einzelnen Videos eines Labels nach Gesamt-Klicks über alle Kanäle hinweg (Search +
         Discover zusammengezählt), dazu Gesamtsummen nach Search/Discover sowie separat eine Aufschlüsselung nach
         den von Google tatsächlich gemeldeten "searchAppearance"-Werten (z. B. AI Overviews, sofern Google das für
-        diese Property ausweist). Beschränkt auf bereits getrackte URLs dieses Labels (Excel-Upload oder
-        Label-Liste). Läuft nur auf Klick - keine automatische Hintergrund-Abfrage.
+        diese Property ausweist). Fragt live über Directus ab, welche Assets zu diesem Label gehören, und löst für
+        jedes davon die tatsächlich von Google indexierte URL auf - unabhängig davon, ob das Video im
+        Indexierungs-Checker jemals getrackt wurde. Läuft nur auf Klick - keine automatische Hintergrund-Abfrage.
       </p>
 
       <form onSubmit={handleQuery} className="mb-8 flex flex-wrap items-end gap-3 rounded border border-slate-800 bg-slate-900/50 p-4">
@@ -228,10 +239,21 @@ export default function GscPerformancePage() {
       {totals && (
         <>
           <div className="mb-4 flex items-center justify-between">
-            <p className="text-sm text-slate-400">
-              {trackedUrlCount != null ? `${trackedUrlCount} getrackte URL(s) für "${label}"` : ''} · {totalClicks}{' '}
-              Klicks gesamt im Zeitraum
-            </p>
+            <div className="text-sm text-slate-400">
+              <p>
+                {totalAssetsInLabel != null ? `${totalAssetsInLabel} Asset(s) im Label "${label}"` : ''}
+                {trackedUrlCount != null ? `, ${trackedUrlCount} davon bei Google aufgelöst` : ''} · {totalClicks}{' '}
+                Klicks gesamt im Zeitraum
+              </p>
+              {(assetsSkippedDueToCap > 0 || assetsSkippedOnLookup > 0) && (
+                <p className="text-xs text-slate-500">
+                  {assetsSkippedDueToCap > 0 &&
+                    `${assetsSkippedDueToCap} wegen der Obergrenze (max. 100 Assets/Abfrage) übersprungen. `}
+                  {assetsSkippedOnLookup > 0 &&
+                    `${assetsSkippedOnLookup} Asset(s) konnten nicht aufgelöst werden (z. B. Tages-Quota erreicht, Asset nicht live/geoblockt).`}
+                </p>
+              )}
+            </div>
             <button
               type="button"
               onClick={exportXlsx}
@@ -243,7 +265,16 @@ export default function GscPerformancePage() {
           </div>
 
           {trackedUrlCount === 0 ? (
-            <p className="text-sm text-slate-400">Noch keine URL für dieses Label getrackt.</p>
+            <p className="text-sm text-slate-400">
+              {totalAssetsInLabel ? (
+                <>
+                  {totalAssetsInLabel} Asset(s) im Label gefunden, aber keines davon konnte bei Google aufgelöst
+                  werden (z. B. Tages-Quota erreicht oder alle geoblockt/nicht live).
+                </>
+              ) : (
+                <>Kein Asset mit diesem Label bei Directus gefunden - Label-Name genau prüfen.</>
+              )}
+            </p>
           ) : (
             <>
               <section className="mb-8">
@@ -329,8 +360,8 @@ export default function GscPerformancePage() {
                 <h2 className="mb-2 text-sm font-semibold text-slate-300">Aufschlüsselung nach Appearance</h2>
                 <p className="mb-2 text-xs text-slate-500">
                   {appearanceScoped
-                    ? 'Beschränkt auf die getrackten URLs dieses Labels.'
-                    : `Zu viele getrackte URLs für eine gezielte Filterung (> ${trackedUrlCount} URLs) - zeigt stattdessen die site-weiten Werte über alle Seiten, nicht nur dieses Label.`}
+                    ? 'Beschränkt auf die für dieses Label aufgelösten URLs.'
+                    : `Zu viele aufgelöste URLs für eine gezielte Filterung (> ${trackedUrlCount} URLs) - zeigt stattdessen die site-weiten Werte über alle Seiten, nicht nur dieses Label.`}
                 </p>
                 {appearance.length === 0 ? (
                   <p className="text-sm text-slate-400">Keine Appearance-Daten für diesen Zeitraum.</p>
