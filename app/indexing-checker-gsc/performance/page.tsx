@@ -236,8 +236,8 @@ export default function GscPerformancePage() {
                           <td className="px-3 py-2">{SEARCH_TYPE_LABELS[r.searchType]}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{r.clicks}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{r.impressions}</td>
-                          <td className="px-3 py-2 text-right tabular-nums">{(r.ctr * 100).toFixed(2)}%</td>
-                          <td className="px-3 py-2 text-right tabular-nums">{r.position.toFixed(1)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{((r.ctr ?? 0) * 100).toFixed(2)}%</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{(r.position ?? 0).toFixed(1)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -276,8 +276,8 @@ export default function GscPerformancePage() {
                               <td className="px-3 py-2 text-slate-400">{r.searchAppearance}</td>
                               <td className="px-3 py-2 text-right tabular-nums">{r.clicks}</td>
                               <td className="px-3 py-2 text-right tabular-nums">{r.impressions}</td>
-                              <td className="px-3 py-2 text-right tabular-nums">{(r.ctr * 100).toFixed(2)}%</td>
-                              <td className="px-3 py-2 text-right tabular-nums">{r.position.toFixed(1)}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{((r.ctr ?? 0) * 100).toFixed(2)}%</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{(r.position ?? 0).toFixed(1)}</td>
                             </tr>
                           ))}
                       </tbody>

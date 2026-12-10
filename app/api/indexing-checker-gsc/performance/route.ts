@@ -21,6 +21,20 @@ type AppearanceRow = {
   position: number;
 };
 
+/**
+ * Google liefert für manche Zeilen keine vollständigen numerischen Felder
+ * (live beobachtet: ein Feld fehlte/war nicht die erwartete Zahl) - ohne
+ * dieses Abfangen würde eine fehlende Zahl zu NaN in der Summe führen, was
+ * `NextResponse.json()` beim Serialisieren lautlos zu `null` macht
+ * (JSON.stringify(NaN) === 'null') und auf der Oberfläche erst beim Aufruf
+ * von `.toFixed()` auf `null` als Client-Absturz sichtbar wird. Deshalb hier
+ * an der Quelle jede Zahl robust parsen statt erst beim Rendern zu validieren.
+ */
+function safeNumber(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
 function weightedAverage(rows: { value: number; weight: number }[]): number {
   const totalWeight = rows.reduce((sum, r) => sum + r.weight, 0);
   if (totalWeight === 0) return 0;
@@ -30,9 +44,9 @@ function weightedAverage(rows: { value: number; weight: number }[]): number {
 /** Summiert Page-Zeilen, die zu den bereits für dieses Label getrackten URLs gehören (keys[0] = page). */
 function aggregateTotalForLabel(rows: SearchAnalyticsRow[], urlSet: Set<string>, searchType: SearchType): TotalRow {
   const matching = rows.filter((r) => urlSet.has(r.keys[0]));
-  const clicks = matching.reduce((s, r) => s + r.clicks, 0);
-  const impressions = matching.reduce((s, r) => s + r.impressions, 0);
-  const position = weightedAverage(matching.map((r) => ({ value: r.position, weight: r.impressions })));
+  const clicks = matching.reduce((s, r) => s + safeNumber(r.clicks), 0);
+  const impressions = matching.reduce((s, r) => s + safeNumber(r.impressions), 0);
+  const position = weightedAverage(matching.map((r) => ({ value: safeNumber(r.position), weight: safeNumber(r.impressions) })));
   return { searchType, clicks, impressions, ctr: impressions > 0 ? clicks / impressions : 0, position };
 }
 
@@ -44,9 +58,11 @@ function aggregateAppearance(rows: SearchAnalyticsRow[], searchType: SearchType)
     const appearance = row.keys[0];
     if (!appearance) continue;
     const entry = byAppearance.get(appearance) ?? { clicks: 0, impressions: 0, positionWeighted: 0 };
-    entry.clicks += row.clicks;
-    entry.impressions += row.impressions;
-    entry.positionWeighted += row.position * row.impressions;
+    const clicks = safeNumber(row.clicks);
+    const impressions = safeNumber(row.impressions);
+    entry.clicks += clicks;
+    entry.impressions += impressions;
+    entry.positionWeighted += safeNumber(row.position) * impressions;
     byAppearance.set(appearance, entry);
   }
 
