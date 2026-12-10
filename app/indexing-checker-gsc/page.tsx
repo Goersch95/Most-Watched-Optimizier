@@ -547,6 +547,8 @@ function LabelListsSection() {
   const [name, setName] = useState('');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [baselineWarning, setBaselineWarning] = useState<string | null>(null);
+  const [baselineOk, setBaselineOk] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   async function load() {
@@ -570,6 +572,8 @@ function LabelListsSection() {
 
     setCreating(true);
     setError(null);
+    setBaselineWarning(null);
+    setBaselineOk(false);
 
     try {
       const res = await fetch('/api/indexing-checker-gsc/label-lists', {
@@ -582,6 +586,19 @@ function LabelListsSection() {
       if (!res.ok) {
         setError(data.error ?? 'Anlegen fehlgeschlagen.');
         return;
+      }
+
+      // baselineWarning ist gesetzt, wenn die Directus-Abfrage beim Anlegen
+      // (Markieren der bereits bestehenden Videos als "bekannt") fehlgeschlagen
+      // ist - z. B. weil DIRECTUS_GRAPHQL_URL/DIRECTUS_TOKEN fehlen oder die
+      // Directus-API gerade nicht erreichbar ist. Die Liste wird trotzdem
+      // angelegt (der nächste reguläre Poll holt die Baseline einfach nach),
+      // aber ohne diese Anzeige würde man das erst nach dem nächsten
+      // 20-Minuten-Poll in der Spalte "Letzter Poll" bemerken.
+      if (data.baselineWarning) {
+        setBaselineWarning(data.baselineWarning);
+      } else {
+        setBaselineOk(true);
       }
 
       setLabel('');
@@ -663,6 +680,18 @@ function LabelListsSection() {
         </form>
 
         {error && <p className="mb-3 text-sm text-red-400">{error}</p>}
+        {baselineWarning && (
+          <p className="mb-3 text-sm text-amber-400">
+            Liste wurde angelegt, aber die erste Directus-Abfrage (Markieren der bereits bestehenden Videos) ist
+            fehlgeschlagen: {baselineWarning} Der nächste automatische Poll-Lauf versucht es erneut.
+          </p>
+        )}
+        {baselineOk && (
+          <p className="mb-3 text-sm text-emerald-400">
+            Liste angelegt - die erste Directus-Abfrage war erfolgreich (bestehende Videos wurden als "bekannt"
+            markiert).
+          </p>
+        )}
 
         {loading ? (
           <p className="text-sm text-slate-400">Lädt…</p>
