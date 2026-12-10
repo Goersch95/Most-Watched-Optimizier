@@ -56,7 +56,7 @@ function daysAgoIso(days: number): string {
  * Asset über dieselbe Logik wie das "URL-Nachschlagen"-Werkzeug, welche URL
  * Google tatsächlich indexiert/kanonisch führt. Funktioniert damit für jedes
  * Label, unabhängig davon, ob es im Indexierungs-Checker jemals getrackt
- * wurde - aus Quota-Gründen auf die neuesten 100 Assets pro Label begrenzt
+ * wurde - aus Quota-Gründen auf die neuesten 20 Assets pro Label begrenzt
  * (siehe MAX_ASSETS_PER_QUERY in lib/indexing-checker-gsc/label-performance.ts).
  */
 export default function GscPerformancePage() {
@@ -248,7 +248,7 @@ export default function GscPerformancePage() {
               {(assetsSkippedDueToCap > 0 || assetsSkippedOnLookup > 0) && (
                 <p className="text-xs text-slate-500">
                   {assetsSkippedDueToCap > 0 &&
-                    `${assetsSkippedDueToCap} wegen der Obergrenze (max. 100 Assets/Abfrage) übersprungen. `}
+                    `${assetsSkippedDueToCap} wegen der Obergrenze (max. 20 Assets/Abfrage) übersprungen. `}
                   {assetsSkippedOnLookup > 0 &&
                     `${assetsSkippedOnLookup} Asset(s) konnten nicht aufgelöst werden (z. B. Tages-Quota erreicht, Asset nicht live/geoblockt).`}
                 </p>

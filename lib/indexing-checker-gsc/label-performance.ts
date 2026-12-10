@@ -15,7 +15,7 @@ const BATCH_SIZE = 10;
  * NEUESTEN Videos - für eine "Top Performer"-Ansicht ohnehin die
  * relevanteren.
  */
-const MAX_ASSETS_PER_QUERY = 100;
+const MAX_ASSETS_PER_QUERY = 20;
 
 export type ResolvedLabelVideo = { id: string; url: string };
 
