@@ -11,10 +11,14 @@ const BATCH_SIZE = 10;
  * (DAILY_GSC_QUOTA in pipeline.ts) wie der automatische Indexierungs-Check -
  * ohne diese Grenze könnte ein einziger Klick auf ein großes Label (z. B.
  * ein Format mit hunderten Episoden) das Tageskontingent für den Rest des
- * Tages leeren. Die Directus-Query liefert die Videos bereits absteigend
- * nach `published_date` sortiert, daher behält ein Cut-off hier die
- * NEUESTEN Videos - für eine "Top Performer"-Ansicht ohnehin die
- * relevanteren.
+ * Tages leeren. Die Directus-Query bittet zwar bereits um eine nach
+ * `published_date` absteigend sortierte Liste, live beobachtet lieferte das
+ * aber Videos quer über das ganze Jahr verteilt statt der tatsächlich
+ * neuesten - ob das an der Query selbst liegt oder `published_date` nicht
+ * das erwartete Feld ist, ließ sich aus dieser Umgebung nicht verifizieren.
+ * Deshalb wird hier zusätzlich IMMER selbst nach `published_date` sortiert,
+ * bevor auf die neuesten Videos begrenzt wird - unabhängig davon, ob sich
+ * Directus auf die eigene Sortierung verlassen lässt.
  */
 const MAX_ASSETS_PER_QUERY = 20;
 
@@ -65,7 +69,16 @@ export async function resolveIndexedUrlsForLabel(label: string): Promise<{
   }
 
   const totalAssetsInLabel = videosResult.videos.length;
-  const capped = videosResult.videos.slice(0, MAX_ASSETS_PER_QUERY);
+
+  // Fehlende/ungültige published_date-Werte ans Ende sortieren (-Infinity),
+  // statt sie fälschlich als "neuestes" Video zu behandeln.
+  const sortedByPublishedDate = [...videosResult.videos].sort((a, b) => {
+    const aTime = a.published_date ? new Date(a.published_date).getTime() : Number.NEGATIVE_INFINITY;
+    const bTime = b.published_date ? new Date(b.published_date).getTime() : Number.NEGATIVE_INFINITY;
+    return (Number.isFinite(bTime) ? bTime : Number.NEGATIVE_INFINITY) - (Number.isFinite(aTime) ? aTime : Number.NEGATIVE_INFINITY);
+  });
+
+  const capped = sortedByPublishedDate.slice(0, MAX_ASSETS_PER_QUERY);
   const assetsSkippedDueToCap = totalAssetsInLabel - capped.length;
 
   const resolved: ResolvedLabelVideo[] = [];
