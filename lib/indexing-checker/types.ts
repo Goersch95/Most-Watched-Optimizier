@@ -28,4 +28,15 @@ export type IndexingCheckRow = {
    * zeigen "–", bis sie über einen neuen Upload erneut aufgenommen werden.
    */
   label: string | null;
+  /**
+   * ID der Label-Liste (lib/indexing-checker-gsc/label-lists-db.ts), die
+   * diese Zeile ursprünglich automatisch aufgenommen hat - null bei
+   * Zeilen aus einem Excel-Upload. Nur vom Search-Console-Checker gesetzt,
+   * beim Serper-Checker immer null. Entscheidet, ob eine Zeile bei einem
+   * neuen Excel-Upload mitarchiviert/zurückgesetzt wird (siehe
+   * archiveCurrentChecksAndReset in lib/indexing-checker-gsc/db.ts) - nur
+   * Zeilen ohne label_list_id werden dabei angefasst, damit Label-Listen
+   * wirklich unabhängig vom Excel-Upload-Zyklus weiterlaufen.
+   */
+  label_list_id: string | null;
 };

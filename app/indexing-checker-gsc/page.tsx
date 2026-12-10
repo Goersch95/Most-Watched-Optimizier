@@ -23,6 +23,19 @@ type IndexingCheckRow = {
   created_at: string;
   inspection_link: string | null;
   label: string | null;
+  label_list_id: string | null;
+};
+
+type LabelList = {
+  id: string;
+  label: string;
+  name: string;
+  createdAt: string;
+  enabled: boolean;
+  lastPolledAt: string | null;
+  lastPollError: string | null;
+  rowCount: number;
+  liveRowCount: number;
 };
 
 const STATUS_LABELS: Record<IndexingStatus, string> = {
@@ -349,6 +362,8 @@ export default function IndexingCheckerGscPage() {
 
       <PollRunHistorySection history={pollRunHistory} />
 
+      {!isViewer && <LabelListsSection />}
+
       <div className="mb-4 flex items-center justify-between">
         <h2 className="text-lg font-semibold">Ergebnisse ({rows.length})</h2>
         <div className="flex gap-2">
@@ -513,6 +528,216 @@ function UrlLookupTool() {
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * Verwaltung dynamischer Label-Listen (neue Directus-GraphQL-API): jede
+ * aktive Liste wird vom selben 20-Minuten-Poll-Zyklus wie der reguläre
+ * GSC-Check nach neu erschienenen Videos dieses Labels abgefragt (siehe
+ * lib/indexing-checker-gsc/label-list-pipeline.ts) - ganz ohne manuellen
+ * Excel-Upload. Pausieren stoppt nur das weitere Nachladen, bestehende
+ * Zeilen laufen normal weiter; "Endgültig löschen" ist bewusst eine
+ * separate, bestätigungspflichtige Aktion, die auch die Zeilen entfernt.
+ */
+function LabelListsSection() {
+  const [lists, setLists] = useState<LabelList[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [label, setLabel] = useState('');
+  const [name, setName] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  async function load() {
+    setLoading(true);
+    try {
+      const res = await fetch('/api/indexing-checker-gsc/label-lists', { cache: 'no-store' });
+      const data = await res.json();
+      setLists(data.lists ?? []);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function handleCreate(e: React.FormEvent) {
+    e.preventDefault();
+    if (!label.trim()) return;
+
+    setCreating(true);
+    setError(null);
+
+    try {
+      const res = await fetch('/api/indexing-checker-gsc/label-lists', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ label: label.trim(), name: name.trim() || undefined }),
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        setError(data.error ?? 'Anlegen fehlgeschlagen.');
+        return;
+      }
+
+      setLabel('');
+      setName('');
+      await load();
+    } catch {
+      setError('Anlegen fehlgeschlagen. Bitte erneut versuchen.');
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function handleToggle(list: LabelList) {
+    setBusyId(list.id);
+    try {
+      await fetch(`/api/indexing-checker-gsc/label-lists/${list.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: !list.enabled }),
+      });
+      await load();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleDelete(list: LabelList) {
+    if (
+      !confirm(
+        `Label-Liste "${list.name}" wirklich endgültig löschen? Dabei werden auch alle ${list.rowCount} bereits erfassten Zeilen dieser Liste gelöscht. Zum bloßen Stoppen reicht Pausieren.`
+      )
+    ) {
+      return;
+    }
+
+    setBusyId(list.id);
+    try {
+      await fetch(`/api/indexing-checker-gsc/label-lists/${list.id}`, { method: 'DELETE' });
+      await load();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <details className="mb-8 rounded border border-slate-800">
+      <summary className="cursor-pointer px-4 py-3 text-sm text-slate-300">
+        Label-Listen ({lists.length}) - dynamische, sich laufend aus Directus anreichernde Listen
+      </summary>
+      <div className="px-4 pb-4">
+        <p className="mb-3 text-xs text-slate-500">
+          Verfolgt automatisch jedes neu erscheinende Video eines CMS-Labels (neue Directus-API) - bereits zum
+          Anlegezeitpunkt existierende Videos werden bewusst NICHT eingelesen, um die geteilte Search-Console-Tages-
+          Quota nicht durch einen Backfill-Spike zu belasten.
+        </p>
+
+        <form onSubmit={handleCreate} className="mb-4 flex flex-wrap gap-2">
+          <input
+            type="text"
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            placeholder='Label, z. B. "Der Wegscheider"'
+            className="min-w-[200px] flex-1 rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-slate-200"
+          />
+          <input
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Anzeigename (optional)"
+            className="min-w-[160px] flex-1 rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-slate-200"
+          />
+          <button
+            type="submit"
+            disabled={creating || !label.trim()}
+            className="rounded bg-red-600 px-3 py-1.5 text-sm text-white hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {creating ? 'Legt an…' : 'Liste anlegen'}
+          </button>
+        </form>
+
+        {error && <p className="mb-3 text-sm text-red-400">{error}</p>}
+
+        {loading ? (
+          <p className="text-sm text-slate-400">Lädt…</p>
+        ) : lists.length === 0 ? (
+          <p className="text-sm text-slate-400">Noch keine Label-Liste angelegt.</p>
+        ) : (
+          <div className="overflow-x-auto rounded border border-slate-800">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-900 text-slate-400">
+                <tr>
+                  <th className="px-3 py-2 text-left font-medium">Name</th>
+                  <th className="px-3 py-2 text-left font-medium">Label</th>
+                  <th className="px-3 py-2 text-left font-medium">Status</th>
+                  <th className="px-3 py-2 text-left font-medium">Letzter Poll</th>
+                  <th className="px-3 py-2 text-right font-medium">Zeilen</th>
+                  <th className="px-3 py-2 text-right font-medium" title="Davon aktuell 'live' - zählt gegen die geteilte Search-Console-Tages-Quota">
+                    davon live
+                  </th>
+                  <th className="px-3 py-2 text-left font-medium">Aktionen</th>
+                </tr>
+              </thead>
+              <tbody>
+                {lists.map((l) => (
+                  <tr key={l.id} className="border-t border-slate-800">
+                    <td className="px-3 py-2">{l.name}</td>
+                    <td className="px-3 py-2 text-slate-400">{l.label}</td>
+                    <td className="px-3 py-2">
+                      {l.enabled ? (
+                        <span className="rounded border border-emerald-800 bg-emerald-950/50 px-2 py-0.5 text-xs text-emerald-300">
+                          Aktiv
+                        </span>
+                      ) : (
+                        <span className="rounded border border-slate-700 px-2 py-0.5 text-xs text-slate-400">Pausiert</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-slate-500">
+                      {l.lastPolledAt ? (
+                        <>
+                          {formatViennaDateTime(l.lastPolledAt)} Uhr
+                          {l.lastPollError ? <span className="ml-1 text-red-400" title={l.lastPollError}>⚠</span> : null}
+                        </>
+                      ) : (
+                        'noch nicht gelaufen'
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums">{l.rowCount}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{l.liveRowCount}</td>
+                    <td className="px-3 py-2">
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleToggle(l)}
+                          disabled={busyId === l.id}
+                          className="rounded border border-slate-700 px-2 py-1 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+                        >
+                          {l.enabled ? 'Pausieren' : 'Fortsetzen'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(l)}
+                          disabled={busyId === l.id}
+                          className="rounded border border-red-800 px-2 py-1 text-xs text-red-400 hover:bg-red-950/50 disabled:opacity-50"
+                        >
+                          Endgültig löschen
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </details>
   );
 }
 

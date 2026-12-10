@@ -147,6 +147,7 @@ export function upsertCheck(row: {
     created_at: existing?.created_at ?? new Date().toISOString(),
     inspection_link: existing?.inspection_link ?? null,
     label: row.label,
+    label_list_id: null,
   };
 
   persist();

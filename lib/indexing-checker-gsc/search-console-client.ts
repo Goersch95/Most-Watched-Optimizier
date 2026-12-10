@@ -29,7 +29,16 @@ export function normalizePrivateKey(raw: string): string {
 
 let cachedClient: JWT | null = null;
 
-function getClient(): JWT | null {
+/**
+ * Gemeinsamer JWT-Client für die gesamte Search-Console-API - wird sowohl
+ * von der URL Inspection API hier als auch von der Search-Analytics-
+ * ("Performance") API (lib/indexing-checker-gsc/search-analytics-client.ts)
+ * genutzt. Bewusst EINE gemeinsame Bootstrap-Stelle statt Duplikation: beide
+ * nutzen denselben Service-Account/Scope/Credential für denselben Google-
+ * Dienst, anders als die bewusste Trennung zwischen Serper- und GSC-Checker
+ * (zwei unterschiedliche Produkte).
+ */
+export function getSearchConsoleClient(): JWT | null {
   if (cachedClient) return cachedClient;
 
   const email = process.env.GSC_SERVICE_ACCOUNT_EMAIL;
@@ -83,7 +92,7 @@ export type IndexingCheckResult = {
  * bewährten Serper-Checker, damit sich beide Ergebnisse vergleichen lassen.
  */
 export async function isUrlIndexedByGoogleSearchConsole(_assetId: string, url: string): Promise<IndexingCheckResult> {
-  const client = getClient();
+  const client = getSearchConsoleClient();
   const siteUrl = process.env.GSC_SITE_URL;
   if (!client || !siteUrl) return { indexed: false, inspectionLink: null, googleCanonical: null, coverageState: null };
 

@@ -266,6 +266,64 @@ eine der beiden Varianten abgeschaltet wird.
   Alteinträge von vor dieser Erweiterung zeigen keine Badge statt einer
   geratenen Angabe.
 
+## Label-Listen + GSC-Performance nach Label
+
+Erweiterung des Search-Console-Checkers um eine neue, zweite CMS-Datenquelle
+(Directus-GraphQL-API, aktuell QA-Endpoint `playnet-qa.redbull.com/graphql`)
+und eine neue Google-API-Oberfläche (Search Analytics/"Performance" statt
+URL Inspection).
+
+- **Label-Listen** (`lib/indexing-checker-gsc/label-lists-db.ts`,
+  `label-list-pipeline.ts`, Verwaltung im eingeklappten Abschnitt
+  "Label-Listen" auf `/indexing-checker-gsc`, admin-only): statt eines
+  manuellen Excel-Uploads verfolgt eine Label-Liste automatisch jedes neu
+  erscheinende Video eines CMS-Labels. Der neue Directus-Client
+  (`directus-client.ts`, `DIRECTUS_GRAPHQL_URL`/`DIRECTUS_TOKEN`) fragt dafür
+  die `VideosByLabel`-Query ab, paginiert mit `limit: 100`. Mehrere Listen
+  laufen unabhängig parallel; jede lässt sich einzeln pausieren/fortsetzen
+  (stoppt nur das Nachladen, bestehende Zeilen laufen normal weiter) oder
+  endgültig löschen (entfernt auch ihre Zeilen, bestätigungspflichtig).
+  **Bewusst kein Backfill beim Anlegen**: bereits bestehende Videos eines
+  Labels werden beim Anlegen nur als "bekannt" vermerkt, aber nicht geprüft -
+  sonst würde ein Label mit vielen bestehenden Videos die geteilte
+  Search-Console-Tages-Quota (effektiv nur ca. 25 gleichzeitig offene Zeilen
+  app-weit, da jede "live"-Zeile bei jedem 20-Minuten-Lauf erneut geprüft
+  wird) in einem einzigen Poll-Lauf sprengen. Label-Listen-Zeilen landen in
+  derselben `checks`-Tabelle wie Excel-Zeilen (neues Feld `label_list_id`,
+  First-Write-Wins) und nutzen dieselbe `ingestId()`/Polling-Logik - ein
+  neuer Excel-Upload archiviert/setzt deshalb nur noch Zeilen ohne
+  `label_list_id` zurück, Label-Listen-Zeilen bleiben unberührt.
+- **GSC-Performance nach Label** (eigener Tab
+  `/indexing-checker-gsc/performance`, admin-only, neuer Client
+  `search-analytics-client.ts`): zeigt Klicks/Impressionen aus der Search
+  Console **Search-Analytics-API** (anders als die URL Inspection API oben -
+  gleicher Service-Account/Scope, siehe `getSearchConsoleClient()`),
+  aufgeschlüsselt nach Search/Discover (`searchType`) und den von Google
+  tatsächlich gemeldeten `searchAppearance`-Werten (z. B. AI Overviews,
+  sofern von Google für diese Property ausgewiesen - bewusst kein
+  hartcodierter Enum-Wert, die Aufschlüsselung baut sich aus den real
+  zurückgegebenen Werten). Zeitraum frei wählbar. Beschränkt sich auf
+  URLs, die für das Label bereits getrackt wurden (Excel-Upload oder
+  Label-Liste), kein site-weiter Crawl unabhängig von der Tracking-Historie.
+  **Läuft ausschließlich auf expliziten Klick** auf "Aktuelle GSC
+  Performance abfragen" - kein Teil des 20-Minuten-Poll-Zyklus.
+- **Getestet**: TypeScript-Build, Unit-Tests mit gemocktem `fetch`
+  (Directus-Pagination inkl. Abbruch bei <100 Zeilen/Seite, GraphQL-Fehler,
+  Netzwerkfehler, Token nie in Fehlermeldungen; First-Write-Wins für
+  `label_list_id`; Archiv verschont Label-Listen-Zeilen; Baseline-Seeding
+  ingestet nichts; Diff-Logik ingestet nur echte Neuzugänge; pausierte
+  Listen werden übersprungen; ein Directus-Ausfall verändert
+  `knownVideoIds` nicht), Playwright-E2E gegen den Standalone-Build (Liste
+  anlegen/pausieren/fortsetzen/löschen als Admin, Sichtbarkeit von
+  Label-Listen-Abschnitt + Performance-Tab für Admin vs. Viewer, 403/Redirect
+  für die viewer_gsc-Rolle). **Nicht getestet** (aus dieser
+  Entwicklungsumgebung technisch nicht möglich - Netzwerk-Policy blockiert
+  sowohl `playnet-qa.redbull.com` als auch `developers.google.com`): die
+  echte Directus-Query/das echte Token gegen den QA-Endpoint, der exakte
+  Search-Analytics-REST-Pfad und die tatsächlich von Google gelieferten
+  `searchAppearance`-Werte für die ServusTV-Property. Vor dem produktiven
+  Einsatz auf echter QA-Infrastruktur verifizieren.
+
 ## Legal Heavy Check
 
 Dritte Rubrik (`/legal-check`), gleicht den Legal-Export (CSV, Spalten "Product code",

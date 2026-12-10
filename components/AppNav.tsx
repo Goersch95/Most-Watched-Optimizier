@@ -8,6 +8,7 @@ const TABS = [
   { href: '/', label: 'Most Watched Optimizer' },
   { href: '/indexing-checker', label: 'Google-Indexierungs-Checker (Serper)' },
   { href: '/indexing-checker-gsc', label: 'Google-Indexierungs-Checker (Search Console)' },
+  { href: '/indexing-checker-gsc/performance', label: 'GSC-Performance nach Label' },
   { href: '/legal-check', label: 'Legal Heavy Check' },
 ];
 

@@ -35,7 +35,10 @@ const DAILY_GSC_QUOTA = 1800;
 
 const LIVE_CHECK_RETRY_MINUTES = 5;
 
-export async function ingestId(assetId: string): Promise<{ ok: boolean; error?: string }> {
+export async function ingestId(
+  assetId: string,
+  opts?: { labelListId?: string }
+): Promise<{ ok: boolean; error?: string }> {
   const { playStart: t1, label } = await fetchIngestMetadata(assetId);
 
   if (!t1) {
@@ -51,7 +54,7 @@ export async function ingestId(assetId: string): Promise<{ ok: boolean; error?: 
   const nowIso = new Date().toISOString();
   const nextPollAt = t1 > nowIso ? t1 : nowIso;
 
-  repo.upsertCheck({ id: assetId, url, t1Publish: t1, weekday, slot, nextPollAt, label });
+  repo.upsertCheck({ id: assetId, url, t1Publish: t1, weekday, slot, nextPollAt, label, labelListId: opts?.labelListId });
   return { ok: true };
 }
 

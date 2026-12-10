@@ -115,6 +115,7 @@ export function upsertCheck(row: {
   slot: string;
   nextPollAt: string;
   label: string | null;
+  labelListId?: string | null;
 }): void {
   const s = load();
   const existing = s.checks[row.id];
@@ -134,6 +135,16 @@ export function upsertCheck(row: {
     created_at: existing?.created_at ?? new Date().toISOString(),
     inspection_link: existing?.inspection_link ?? null,
     label: row.label,
+    // First-Write-Wins: einmal gesetzt (z. B. von einer Label-Liste oder
+    // explizit als null bei einem Excel-Upload), bleibt die Herkunft auch
+    // dann erhalten, wenn dieselbe ID später z. B. erneut per Excel-Upload
+    // hochgeladen wird - eine Zeile wechselt nie nachträglich ihre
+    // "Herkunft". WICHTIG: existing.label_list_id direkt übernehmen, NICHT
+    // über "??" - null ist hier ein gültiger, bereits entschiedener Wert
+    // ("Excel-Upload"), kein "noch nicht gesetzt", sonst würde "??" fälschlich
+    // auf row.labelListId weiterfallen. Nur bei einem echten Neu-Insert
+    // (existing fehlt) entscheidet row.labelListId.
+    label_list_id: existing ? existing.label_list_id : row.labelListId ?? null,
   };
 
   persist();
@@ -181,22 +192,53 @@ export function resetLiveRowsToDueNow(): number {
   return count;
 }
 
+/**
+ * Archiviert/löscht NUR Zeilen ohne label_list_id (also Excel-Upload-Zeilen) -
+ * Label-Listen-Zeilen (lib/indexing-checker-gsc/label-lists-db.ts) laufen
+ * bewusst unabhängig vom Excel-Upload-Zyklus weiter und bleiben bei einem
+ * neuen Upload komplett unberührt, da sie sonst bei jedem neuen Upload
+ * verloren gingen.
+ */
 export function archiveCurrentChecksAndReset(): void {
   const s = load();
-  const currentChecks = Object.values(s.checks);
+  const allChecks = Object.values(s.checks);
+  const uploadChecks = allChecks.filter((r) => !r.label_list_id);
 
-  if (currentChecks.length > 0) {
+  if (uploadChecks.length > 0) {
     s.archives.unshift({
       id: new Date().toISOString(),
       archivedAt: new Date().toISOString(),
       filename: s.lastUpload?.filename ?? null,
-      checks: currentChecks,
+      checks: uploadChecks,
     });
   }
 
-  s.checks = {};
+  for (const row of allChecks) {
+    if (!row.label_list_id) delete s.checks[row.id];
+  }
   s.pendingIds = [];
   persist();
+}
+
+/** Alle bekannten, bereits aufgelösten URLs für ein Label - Grundlage für die GSC-Performance-Auswertung je Label. */
+export function getAllKnownUrlsForLabel(label: string): string[] {
+  return Object.values(load().checks)
+    .filter((r) => r.label === label)
+    .map((r) => r.url);
+}
+
+/** Entfernt alle Zeilen, die zu einer gelöschten Label-Liste gehören (siehe label-lists-db.ts deleteList mit purgeRows). */
+export function deleteChecksByLabelListId(labelListId: string): number {
+  const s = load();
+  let count = 0;
+  for (const row of Object.values(s.checks)) {
+    if (row.label_list_id === labelListId) {
+      delete s.checks[row.id];
+      count += 1;
+    }
+  }
+  if (count > 0) persist();
+  return count;
 }
 
 export function getArchives(): ArchiveSummary[] {
