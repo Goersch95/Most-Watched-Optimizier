@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AppNav } from '@/components/AppNav';
 import { downloadXlsx } from '@/lib/download-xlsx';
@@ -362,7 +362,7 @@ export default function IndexingCheckerGscPage() {
 
       <PollRunHistorySection history={pollRunHistory} />
 
-      {!isViewer && <LabelListsSection />}
+      {!isViewer && <LabelListsSection rows={rows} />}
 
       <div className="mb-4 flex items-center justify-between">
         <h2 className="text-lg font-semibold">Ergebnisse ({rows.length})</h2>
@@ -540,7 +540,7 @@ function UrlLookupTool() {
  * Zeilen laufen normal weiter; "Endgültig löschen" ist bewusst eine
  * separate, bestätigungspflichtige Aktion, die auch die Zeilen entfernt.
  */
-function LabelListsSection() {
+function LabelListsSection({ rows }: { rows: IndexingCheckRow[] }) {
   const [lists, setLists] = useState<LabelList[]>([]);
   const [loading, setLoading] = useState(true);
   const [label, setLabel] = useState('');
@@ -550,6 +550,7 @@ function LabelListsSection() {
   const [baselineWarning, setBaselineWarning] = useState<string | null>(null);
   const [baselineOk, setBaselineOk] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   async function load() {
     setLoading(true);
@@ -714,53 +715,75 @@ function LabelListsSection() {
                 </tr>
               </thead>
               <tbody>
-                {lists.map((l) => (
-                  <tr key={l.id} className="border-t border-slate-800">
-                    <td className="px-3 py-2">{l.name}</td>
-                    <td className="px-3 py-2 text-slate-400">{l.label}</td>
-                    <td className="px-3 py-2">
-                      {l.enabled ? (
-                        <span className="rounded border border-emerald-800 bg-emerald-950/50 px-2 py-0.5 text-xs text-emerald-300">
-                          Aktiv
-                        </span>
-                      ) : (
-                        <span className="rounded border border-slate-700 px-2 py-0.5 text-xs text-slate-400">Pausiert</span>
+                {lists.map((l) => {
+                  const listRows = rows.filter((r) => r.label_list_id === l.id);
+                  const isExpanded = expandedId === l.id;
+                  return (
+                    <Fragment key={l.id}>
+                      <tr className="border-t border-slate-800">
+                        <td className="px-3 py-2">
+                          <button
+                            type="button"
+                            onClick={() => setExpandedId(isExpanded ? null : l.id)}
+                            className="text-left underline decoration-slate-600 hover:decoration-slate-300 disabled:no-underline disabled:cursor-default"
+                            disabled={listRows.length === 0}
+                          >
+                            {isExpanded ? '▾' : '▸'} {l.name}
+                          </button>
+                        </td>
+                        <td className="px-3 py-2 text-slate-400">{l.label}</td>
+                        <td className="px-3 py-2">
+                          {l.enabled ? (
+                            <span className="rounded border border-emerald-800 bg-emerald-950/50 px-2 py-0.5 text-xs text-emerald-300">
+                              Aktiv
+                            </span>
+                          ) : (
+                            <span className="rounded border border-slate-700 px-2 py-0.5 text-xs text-slate-400">Pausiert</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-slate-500">
+                          {l.lastPolledAt ? (
+                            <>
+                              {formatViennaDateTime(l.lastPolledAt)} Uhr
+                              {l.lastPollError ? <span className="ml-1 text-red-400" title={l.lastPollError}>⚠</span> : null}
+                            </>
+                          ) : (
+                            'noch nicht gelaufen'
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums">{l.rowCount}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{l.liveRowCount}</td>
+                        <td className="px-3 py-2">
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleToggle(l)}
+                              disabled={busyId === l.id}
+                              className="rounded border border-slate-700 px-2 py-1 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+                            >
+                              {l.enabled ? 'Pausieren' : 'Fortsetzen'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(l)}
+                              disabled={busyId === l.id}
+                              className="rounded border border-red-800 px-2 py-1 text-xs text-red-400 hover:bg-red-950/50 disabled:opacity-50"
+                            >
+                              Endgültig löschen
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                      {isExpanded && (
+                        <tr className="border-t border-slate-800 bg-slate-950/50">
+                          <td colSpan={7} className="p-3">
+                            <ResultsTable rows={listRows} isViewer={false} />
+                          </td>
+                        </tr>
                       )}
-                    </td>
-                    <td className="px-3 py-2 text-slate-500">
-                      {l.lastPolledAt ? (
-                        <>
-                          {formatViennaDateTime(l.lastPolledAt)} Uhr
-                          {l.lastPollError ? <span className="ml-1 text-red-400" title={l.lastPollError}>⚠</span> : null}
-                        </>
-                      ) : (
-                        'noch nicht gelaufen'
-                      )}
-                    </td>
-                    <td className="px-3 py-2 text-right tabular-nums">{l.rowCount}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{l.liveRowCount}</td>
-                    <td className="px-3 py-2">
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleToggle(l)}
-                          disabled={busyId === l.id}
-                          className="rounded border border-slate-700 px-2 py-1 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-50"
-                        >
-                          {l.enabled ? 'Pausieren' : 'Fortsetzen'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(l)}
-                          disabled={busyId === l.id}
-                          className="rounded border border-red-800 px-2 py-1 text-xs text-red-400 hover:bg-red-950/50 disabled:opacity-50"
-                        >
-                          Endgültig löschen
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                    </Fragment>
+                  );
+                })}
               </tbody>
             </table>
           </div>
